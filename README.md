@@ -17,7 +17,8 @@ Save the commands and prompts you use every day, then run them in a terminal, in
 - **Run**: types a snippet into the target terminal and presses Enter.
 - **Insert**: types it without pressing Enter, so you can adjust it first.
 - **Copy**: puts it on the system clipboard.
-- **Target terminal**: choose which of the workspace's terminals receives the text, such as a shell or a coding agent session. The choice is remembered per workspace.
+- **Target terminal**: **Active terminal** follows the selected tab and pane at the moment you press Run or Insert. Choosing a specific terminal pins it for that workspace. If Orca cannot identify the active terminal, for example when it reports several tab groups with no focused group, select a specific terminal.
+- **Compact view**: hide snippet content from the panel header for a titles-only list. The preference is saved, and search still includes the hidden text.
 - **Search**: filters snippets by name and content as you type.
 - **Edit and delete**: change a snippet in place. Deleting asks for confirmation.
 - Works with shell commands and with multi-line agent prompts.
@@ -41,7 +42,8 @@ The panel then appears in the right sidebar.
 
 1. Open the **Snippets** panel in the right sidebar.
 2. Press **+**, give the snippet a name and content, then press **Save** (or Ctrl+Enter in the content box).
-3. Choose a **Target terminal**, then press **Run**, **Insert** (terminal icon) or **Copy** on any snippet.
+3. Keep **Active terminal** selected to follow focus, or choose a specific **Target terminal**. Use **Run**, **Insert** (terminal icon) or **Copy** on any snippet.
+4. Use **Hide snippet content** in the header to collapse the previews.
 
 ## Permissions
 
@@ -53,7 +55,7 @@ Orca asks you to approve these before the plugin runs:
 | `workspace:read` | Lists the terminals in the focused workspace for the **Target terminal** menu. |
 | `terminal:send` | Types the snippet into the terminal you chose. |
 
-The plugin makes no network requests. Text is sent only when you press **Run** or **Insert**.
+The plugin makes no network requests. In automatic mode with multiple terminals, the worker queries the local Orca CLI for tab and pane selection. Text is sent only when you press **Run** or **Insert**.
 
 Copying uses the operating system's clipboard tool: `Set-Clipboard` on Windows, `pbcopy` on macOS, and `wl-copy`, `xclip` or `xsel` on Linux (one of these must be installed).
 
@@ -81,6 +83,7 @@ orca plugin dev watch .     # load into Orca and reload on save
 orca-plugin.json      Plugin manifest
 src/panel.tsx         Sidebar panel (Orca components, no build step)
 src/worker.ts         Worker: sends text to terminals and writes the clipboard
+src/terminal-layout.ts Reads active tab and pane from the Orca CLI layout
 src/protocol.ts       Typed requests shared by the panel and the worker
 src/*.test.ts(x)      Unit tests
 src/panel.check.ts    Render scenarios for `orca plugin check`

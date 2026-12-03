@@ -1,6 +1,10 @@
 // The worker does what a sandboxed panel cannot: type into a terminal and write the clipboard.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { activeTerminalFromLayout } from './terminal-layout'
 
 type ClipboardCommand = { cmd: string; args: string[]; env?: Record<string, string> }
 
@@ -72,9 +76,57 @@ export async function copyToClipboard(text: string): Promise<boolean> {
   return false
 }
 
+function orcaCli(): string {
+  if (process.platform !== 'win32') return 'orca'
+  const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  if (resources) {
+    const cli = join(resources, 'bin', 'orca.exe')
+    if (existsSync(cli)) return cli
+  }
+  const localAppData = process.env.LOCALAPPDATA
+  if (localAppData) {
+    const cli = join(localAppData, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
+    if (existsSync(cli)) return cli
+  }
+  return 'orca.exe'
+}
+
+/** The plugin host API lists workspace terminals without reporting tab or pane focus. */
+function readActiveTerminal(workspaceId = 'active'): Promise<string | null> {
+  const args = ['terminal', 'list', '--worktree', workspaceId, '--include-visual-layouts', '--limit', '50', '--json']
+  const env = { ...process.env }
+  delete env.ORCA_ENVIRONMENT
+  delete env.ORCA_PAIRING_CODE
+  return new Promise((resolve) => {
+    const options = { env, windowsHide: true, timeout: 3500, maxBuffer: 8 * 1024 * 1024 }
+    execFile(orcaCli(), args, options, (error, stdout) => {
+      if (error) return resolve(null)
+      try {
+        resolve(activeTerminalFromLayout(JSON.parse(stdout)))
+      } catch {
+        resolve(null)
+      }
+    })
+  })
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('snippet.send', async ({ terminalId, text, enter }) => {
-    return orca.host.call('terminal.sendText', { terminalId, text, enter })
+    if (terminalId !== null) {
+      return orca.host.call('terminal.sendText', { terminalId, text, enter })
+    }
+    const workspace = await orca.host.call('workspace.readContext', {})
+    const terminals = workspace?.terminals ?? []
+    if (terminals.length === 1) {
+      return orca.host.call('terminal.sendText', { terminalId: terminals[0].id, text, enter })
+    }
+    if (terminals.length > 1) {
+      const activeId = await readActiveTerminal(workspace?.workspaceId)
+      if (activeId && terminals.some(({ id }) => id === activeId)) {
+        return orca.host.call('terminal.sendText', { terminalId: activeId, text, enter })
+      }
+    }
+    return { accepted: false, reason: 'active-terminal-unavailable' }
   })
 
   orca.panels.handle('snippet.copy', async ({ text }) => {

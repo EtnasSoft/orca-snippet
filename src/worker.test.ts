@@ -2,6 +2,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
 import { pipeTo } from './worker'
+import { activeTerminalFromLayout } from './terminal-layout'
 
 test('sends snippet text to the terminal', async () => {
   const host = mockHost({ results: { 'terminal.sendText': { accepted: true } } })
@@ -13,6 +14,43 @@ test('sends snippet text to the terminal', async () => {
   ])
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
+})
+
+test('uses the single workspace terminal in automatic mode', async () => {
+  const host = mockHost({ results: {
+    'terminal.sendText': { accepted: true },
+    'workspace.readContext': { branch: 'main', displayName: 'repo', terminals: [{ id: 'shell' }] }
+  } })
+  const worker = await mountWorker(main, { host })
+  assert.deepEqual(await worker.request('snippet.send', { terminalId: null, text: 'ls', enter: false }), {
+    accepted: true
+  })
+  assert.deepEqual(host.callsOf('terminal.sendText'), [{ terminalId: 'shell', text: 'ls', enter: false }])
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('resolves the selected tab and pane even when neither comes first', () => {
+  const firstPane = { type: 'terminal', leafId: 'one', handle: 't1', connected: true } as const
+  const secondPane = { type: 'terminal', leafId: 'two', handle: 't2', connected: true } as const
+  const thirdPane = { type: 'terminal', leafId: 'three', handle: 't3', connected: true } as const
+  const group = {
+    type: 'group',
+    activeTabId: 'tab2',
+    tabs: [
+      { tabId: 'tab1', activeLeafId: 'one', panes: firstPane },
+      {
+        tabId: 'tab2',
+        activeLeafId: 'three',
+        panes: { type: 'pane-split', first: secondPane, second: thirdPane }
+      }
+    ]
+  } as const
+  const root = { ...group, tabs: [...group.tabs] }
+  assert.equal(activeTerminalFromLayout({ ok: true, result: { visualLayouts: [{ root }] } }), 't3')
+  const split = { type: 'split', first: root, second: root } as const
+  assert.equal(activeTerminalFromLayout({ ok: true, result: { visualLayouts: [{ root: split }] } }), null)
+  assert.equal(activeTerminalFromLayout({ ok: true, result: {} }), null)
 })
 
 test('a missing clipboard command fails over instead of crashing', async () => {

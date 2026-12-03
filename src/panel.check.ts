@@ -17,6 +17,7 @@ const workspace = {
 
 export default defineCheck({
   'first run': { events: [workspace] },
+  compact: { events: [workspace], persisted: { plugin: { showContent: false } } },
   empty: { persisted: { plugin: { snippets: [] } } },
   // The data of docs/images/src/panel.html, to compare that mock with Orca's own render:
   // `orca plugin shot . --scenario readme --theme dark --width 326` (Orca window minimized).

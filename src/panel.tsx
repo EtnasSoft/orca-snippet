@@ -37,6 +37,7 @@ const NOTICE_ICON: Record<Notice['tone'], IconName> = {
 /** How long a notice stays up, and how long an unconfirmed delete stays armed. */
 const NOTICE_MS = 2500
 const CONFIRM_DELETE_MS = 4000
+const ACTIVE_TARGET = 'active'
 
 const EXAMPLES: Snippet[] = [
   { id: 'example-1', name: 'Git status', body: 'git status -sb' },
@@ -45,7 +46,8 @@ const EXAMPLES: Snippet[] = [
 
 /** Every saved snippet, kept across Orca restarts. */
 export const snippets = atom<Snippet[]>('snippets', EXAMPLES, { persist: 'plugin', version: 1 })
-/** The terminal snippets go to, remembered per workspace. */
+const showContent = atom('showContent', true, { persist: 'plugin' })
+/** An explicit terminal override, remembered per workspace. Null follows focus. */
 const target = atom<string | null>('target', null, { persist: 'workspace' })
 const query = atom('query', '')
 /** The add/edit form; null while closed. */
@@ -71,10 +73,9 @@ function newId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
-/** The chosen terminal if it is still open, else the workspace's first terminal. */
-function activeTerminal(): Terminal | null {
-  const list = read(terminals)
-  return list.find((t) => t.id === read(target)) ?? list[0] ?? null
+function selectedTerminal(list: Terminal[]): string | null {
+  const selected = read(target)
+  return list.some(({ id }) => id === selected) ? selected : null
 }
 
 function terminalLabel(t: Terminal, index: number): string {
@@ -82,19 +83,24 @@ function terminalLabel(t: Terminal, index: number): string {
 }
 
 async function send(snippet: Snippet, enter: boolean): Promise<void> {
-  const terminal = activeTerminal()
-  if (!terminal) {
+  const list = read(terminals)
+  if (list.length === 0) {
     flash('warning', 'No terminal', 'Open a terminal in this workspace first.')
     return
   }
   try {
-    const { accepted } = await plugin.request('snippet.send', {
-      terminalId: terminal.id,
+    const { accepted, reason } = await plugin.request('snippet.send', {
+      terminalId: selectedTerminal(list),
       text: snippet.body,
       enter
     })
-    if (accepted) flash('success', enter ? 'Ran' : 'Inserted', snippet.name)
-    else flash('danger', 'Not sent', 'The terminal did not accept the text.')
+    if (accepted) {
+      flash('success', enter ? 'Ran' : 'Inserted', snippet.name)
+    } else if (reason === 'active-terminal-unavailable') {
+      flash('warning', 'Active terminal unavailable', 'Choose a specific terminal from the list.')
+    } else {
+      flash('danger', 'Not sent', 'The terminal did not accept the text.')
+    }
   } catch (error) {
     flash('danger', 'Could not send', (error as Error).message)
   }
@@ -189,48 +195,64 @@ function Editor({ value }: { value: Draft }) {
   )
 }
 
-function SnippetCard({ snippet }: { snippet: Snippet }) {
+function SnippetCard({ snippet, expanded }: { snippet: Snippet; expanded: boolean }) {
   const confirming = read(pendingDelete) === snippet.id
+  const title = <Text weight="semibold">{snippet.name}</Text>
+  const actions = (
+    <Row gap="xs" wrap>
+      {expanded ? (
+        <Button size="sm" icon="play" tooltip="Type it and press Enter" onPress={() => send(snippet, true)}>
+          Run
+        </Button>
+      ) : (
+        <IconButton size="sm" icon="play" label="Run" onPress={() => send(snippet, true)} />
+      )}
+      <IconButton
+        size="sm"
+        variant="outline"
+        icon="terminal"
+        label="Insert without Enter"
+        onPress={() => send(snippet, false)}
+      />
+      <IconButton size="sm" variant="ghost" icon="copy" label="Copy" onPress={() => copy(snippet)} />
+      <IconButton
+        size="sm"
+        variant="ghost"
+        icon="edit"
+        label="Edit"
+        onPress={() => set(draft, { id: snippet.id, name: snippet.name, body: snippet.body })}
+      />
+      {confirming ? (
+        <Button size="sm" tone="danger" icon="delete" onPress={() => remove(snippet.id)}>
+          Confirm
+        </Button>
+      ) : (
+        <IconButton
+          size="sm"
+          variant="ghost"
+          tone="danger"
+          icon="delete"
+          label="Delete"
+          onPress={() => remove(snippet.id)}
+        />
+      )}
+    </Row>
+  )
+
   return (
     <Card>
-      <Stack gap="xs">
-        <Text weight="semibold">{snippet.name}</Text>
-        <CodeView code={snippet.body} wrap maxHeight="sm" />
-        <Row gap="xs" wrap>
-            <Button size="sm" icon="play" tooltip="Type it and press Enter" onPress={() => send(snippet, true)}>
-              Run
-            </Button>
-            <IconButton
-              size="sm"
-              variant="outline"
-              icon="terminal"
-              label="Insert without Enter"
-              onPress={() => send(snippet, false)}
-            />
-            <IconButton size="sm" variant="ghost" icon="copy" label="Copy" onPress={() => copy(snippet)} />
-            <IconButton
-              size="sm"
-              variant="ghost"
-              icon="edit"
-              label="Edit"
-              onPress={() => set(draft, { id: snippet.id, name: snippet.name, body: snippet.body })}
-            />
-            {confirming ? (
-              <Button size="sm" tone="danger" icon="delete" onPress={() => remove(snippet.id)}>
-                Confirm
-              </Button>
-            ) : (
-              <IconButton
-                size="sm"
-                variant="ghost"
-                tone="danger"
-                icon="delete"
-                label="Delete"
-                onPress={() => remove(snippet.id)}
-              />
-            )}
+      {expanded ? (
+        <Stack gap="xs">
+          {title}
+          <CodeView code={snippet.body} wrap maxHeight="sm" />
+          {actions}
+        </Stack>
+      ) : (
+        <Row gap="xs" align="center" justify="between" wrap>
+          {title}
+          {actions}
         </Row>
-      </Stack>
+      )}
     </Card>
   )
 }
@@ -240,7 +262,8 @@ export default function Panel() {
   const q = read(query)
   const shown = all.filter((s) => matches(s, q))
   const termList = read(terminals)
-  const active = activeTerminal()
+  const selected = selectedTerminal(termList)
+  const expanded = read(showContent)
   const form = read(draft)
   const message = read(notice)
 
@@ -251,20 +274,30 @@ export default function Panel() {
           <Heading>Snippets</Heading>
           <Badge tone="accent">{all.length}</Badge>
         </Row>
-        <IconButton
-          icon="add"
-          label="New snippet"
-          disabled={form !== null}
-          onPress={() => set(draft, { id: null, name: '', body: '' })}
-        />
+        <Row gap="xs">
+          <IconButton
+            icon={expanded ? 'collapse' : 'expand'}
+            label={expanded ? 'Hide snippet content' : 'Show snippet content'}
+            onPress={() => update(showContent, (visible) => !visible)}
+          />
+          <IconButton
+            icon="add"
+            label="New snippet"
+            disabled={form !== null}
+            onPress={() => set(draft, { id: null, name: '', body: '' })}
+          />
+        </Row>
       </Row>
 
       {termList.length > 0 ? (
         <Select
           label="Target terminal"
-          value={active?.id ?? ''}
-          options={termList.map((t, i) => ({ value: t.id, label: terminalLabel(t, i) }))}
-          onChange={(id) => set(target, id)}
+          value={selected ?? ACTIVE_TARGET}
+          options={[
+            { value: ACTIVE_TARGET, label: 'Active terminal' },
+            ...termList.map((t, i) => ({ value: t.id, label: terminalLabel(t, i) }))
+          ]}
+          onChange={(id) => set(target, id === ACTIVE_TARGET ? null : id)}
         />
       ) : (
         <Text muted size="sm">
@@ -298,7 +331,7 @@ export default function Panel() {
       ) : (
         <Stack gap="sm">
           {shown.map((s) => (
-            <SnippetCard key={s.id} snippet={s} />
+            <SnippetCard key={s.id} snippet={s} expanded={expanded} />
           ))}
         </Stack>
       )}

@@ -19,6 +19,7 @@ test('adds a snippet and runs it in the chosen terminal', async () => {
   })
   const view = await mount(panel, { host, persisted: { plugin: { snippets: [] } } })
   await view.emit('workspace.changed', { context })
+  assert.equal(view.valueOf({ label: 'Target terminal' }), 'active')
 
   assert.equal(view.find({ type: 'EmptyState' })?.props?.title, 'No snippets yet')
   await view.press({ label: 'New snippet' })
@@ -45,6 +46,45 @@ test('adds a snippet and runs it in the chosen terminal', async () => {
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
+})
+
+test('follows terminal focus by default and lets a workspace return to automatic targeting', async () => {
+  const sent: unknown[] = []
+  const host = mockHost({
+    requests: { 'snippet.send': (input) => (sent.push(input), { accepted: true }) }
+  })
+  const view = await mount(panel, { host, persisted: { workspace: { target: 'closed' } } })
+  await view.emit('workspace.changed', { context })
+  assert.equal(view.valueOf({ label: 'Target terminal' }), 'active')
+  await view.press(view.findAll({ text: 'Run' })[0])
+  await view.select({ label: 'Target terminal' }, 't2')
+  await view.press(view.findAll({ text: 'Run' })[0])
+  await view.select({ label: 'Target terminal' }, 'active')
+  await view.press(view.findAll({ text: 'Run' })[0])
+  assert.deepEqual(sent, [
+    { terminalId: null, text: 'git status -sb', enter: true },
+    { terminalId: 't2', text: 'git status -sb', enter: true },
+    { terminalId: null, text: 'git status -sb', enter: true }
+  ])
+  await view.unmount()
+})
+
+test('persists the compact view and can still search hidden snippet content', async () => {
+  const view = await mount(panel)
+  assert.equal(view.findAll({ type: 'CodeView' }).length, 2)
+  await view.press({ label: 'Hide snippet content' })
+  assert.equal(view.persisted.plugin.showContent, false)
+  assert.equal(view.findAll({ type: 'CodeView' }).length, 0)
+  assert.equal(view.findAll({ label: 'Run' }).length, 2)
+  await view.type({ label: 'Search' }, 'git log')
+  assert.equal(view.findAll({ type: 'Card' }).length, 1)
+  await view.unmount()
+
+  const restored = await mount(panel, { persisted: { plugin: { showContent: false } } })
+  assert.equal(restored.findAll({ type: 'CodeView' }).length, 0)
+  await restored.press({ label: 'Show snippet content' })
+  assert.equal(restored.findAll({ type: 'CodeView' }).length, 2)
+  await restored.unmount()
 })
 
 test('searches, edits and deletes with confirmation', async () => {
