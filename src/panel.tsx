@@ -15,6 +15,7 @@ import {
   read,
   Row,
   Select,
+  Separator,
   set,
   Stack,
   Text,
@@ -195,40 +196,45 @@ function Editor({ value }: { value: Draft }) {
   )
 }
 
-function SnippetCard({ snippet, expanded }: { snippet: Snippet; expanded: boolean }) {
+function SnippetItem({ snippet, expanded, separated }: {
+  snippet: Snippet
+  expanded: boolean
+  separated: boolean
+}) {
   const confirming = read(pendingDelete) === snippet.id
-  const title = <Text weight="semibold">{snippet.name}</Text>
+  const size = expanded ? 'sm' : 'xs'
+  const title = <Text weight="semibold" truncate={!expanded}>{snippet.name}</Text>
   const actions = (
-    <Row gap="xs" wrap>
+    <Row gap={expanded ? 'xs' : 'none'} wrap>
       {expanded ? (
-        <Button size="sm" icon="play" tooltip="Type it and press Enter" onPress={() => send(snippet, true)}>
+        <Button size={size} icon="play" tooltip="Type it and press Enter" onPress={() => send(snippet, true)}>
           Run
         </Button>
       ) : (
-        <IconButton size="sm" icon="play" label="Run" onPress={() => send(snippet, true)} />
+        <IconButton size={size} icon="play" label="Run" onPress={() => send(snippet, true)} />
       )}
       <IconButton
-        size="sm"
+        size={size}
         variant="outline"
         icon="terminal"
         label="Insert without Enter"
         onPress={() => send(snippet, false)}
       />
-      <IconButton size="sm" variant="ghost" icon="copy" label="Copy" onPress={() => copy(snippet)} />
+      <IconButton size={size} variant="ghost" icon="copy" label="Copy" onPress={() => copy(snippet)} />
       <IconButton
-        size="sm"
+        size={size}
         variant="ghost"
         icon="edit"
         label="Edit"
         onPress={() => set(draft, { id: snippet.id, name: snippet.name, body: snippet.body })}
       />
       {confirming ? (
-        <Button size="sm" tone="danger" icon="delete" onPress={() => remove(snippet.id)}>
+        <Button size={size} tone="danger" icon="delete" onPress={() => remove(snippet.id)}>
           Confirm
         </Button>
       ) : (
         <IconButton
-          size="sm"
+          size={size}
           variant="ghost"
           tone="danger"
           icon="delete"
@@ -239,21 +245,26 @@ function SnippetCard({ snippet, expanded }: { snippet: Snippet; expanded: boolea
     </Row>
   )
 
-  return (
-    <Card>
-      {expanded ? (
+  if (expanded) {
+    return (
+      <Card>
         <Stack gap="xs">
           {title}
           <CodeView code={snippet.body} wrap maxHeight="sm" />
           {actions}
         </Stack>
-      ) : (
-        <Row gap="xs" align="center" justify="between" wrap>
-          {title}
-          {actions}
-        </Row>
-      )}
-    </Card>
+      </Card>
+    )
+  }
+
+  return (
+    <Stack gap="xs">
+      {separated ? <Separator /> : null}
+      <Row gap="xs" align="center" justify="between">
+        {title}
+        {actions}
+      </Row>
+    </Stack>
   )
 }
 
@@ -329,9 +340,9 @@ export default function Panel() {
           description={all.length === 0 ? 'Press + to save your first one.' : `Nothing matches "${q}".`}
         />
       ) : (
-        <Stack gap="sm">
-          {shown.map((s) => (
-            <SnippetCard key={s.id} snippet={s} expanded={expanded} />
+        <Stack gap={expanded ? 'sm' : 'xs'}>
+          {shown.map((s, index) => (
+            <SnippetItem key={s.id} snippet={s} expanded={expanded} separated={index > 0} />
           ))}
         </Stack>
       )}
